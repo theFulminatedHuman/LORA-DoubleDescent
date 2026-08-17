@@ -89,3 +89,37 @@ def test_sweep_command_runs(tmp_path, monkeypatch, capsys):
     assert main(["sweep", "--n", "300", "--d", "60", "--m", "40",
                  "--seeds", "2", "--max-rank", "12"]) == 0
     assert "optimal rank" in capsys.readouterr().out
+
+
+def _fake_real_sweep(test_losses):
+    n = len(test_losses)
+    return pd.DataFrame({
+        "rank": [2**i for i in range(n)],
+        "test_loss": test_losses,
+        "test_loss_sem": [0.01] * n,
+        "train_loss": np.linspace(3.0, 0.1, n),
+        "r_interp_pred": [3.4] * n,
+        "params_over_tokens": np.linspace(0.3, 20.0, n),
+        "bayes_b": [3.09] * n,
+    })
+
+
+def test_real_sweep_summary_reports_no_second_descent():
+    from ldd.analysis.report import summarise_real_sweep
+    s = summarise_real_sweep(_fake_real_sweep([3.6, 3.4, 3.5, 3.9, 4.3, 4.7]))
+    assert s["best_rank"] == 2
+    assert not s["has_peak"]
+    assert s["monotonicity_after_best"] == pytest.approx(1.0)   # strictly rising
+
+
+def test_real_sweep_summary_detects_a_real_peak():
+    from ldd.analysis.report import summarise_real_sweep
+    s = summarise_real_sweep(_fake_real_sweep([3.6, 3.4, 5.0, 4.0, 3.2, 3.0]))
+    assert s["has_peak"]
+    assert s["rank_at_worst"] == 4
+
+
+def test_format_real_sweep_mentions_the_threshold():
+    from ldd.analysis.report import format_real_sweep
+    out = format_real_sweep(_fake_real_sweep([3.6, 3.4, 3.5, 3.9, 4.3, 4.7]))
+    assert "P(r)=N" in out and "peak test" in out
