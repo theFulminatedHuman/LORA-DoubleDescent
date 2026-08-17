@@ -20,6 +20,7 @@ import numpy as np
 import pandas as pd
 
 from .analysis.peaks import detect_peak
+from .analysis.report import format_real_sweep
 from .cache import ResultCache
 from .config import apply_config, load_config
 from .experiments.sweeps import SweepConfig, rank_sweep, sample_size_phase, spectrum_sweep
@@ -176,10 +177,8 @@ def cmd_real(args: argparse.Namespace) -> int:
     df = cache.load_or_compute({"kind": "real_lora", **cfg.as_dict()},
                                lambda: real_rank_sweep(cfg), force=args.force)
     print(df.to_string(index=False))
-    rep = detect_peak(df["rank"].to_numpy(), df["test_loss"].to_numpy(),
-                      df["test_loss_sem"].to_numpy())
-    print(f"\ninterpolation threshold P(r)=N at r = {df['r_interp_pred'].iloc[0]:.2f}")
-    print(f"peak test: {rep}")
+    print()
+    print(format_real_sweep(df))
     if args.plot:
         from .analysis.plots import plot_real_lora
         print("figure:", plot_real_lora(df, FIG_DIR / "real_lora_sweep.png"))
