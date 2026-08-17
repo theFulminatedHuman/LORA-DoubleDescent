@@ -128,7 +128,7 @@ def test_format_real_sweep_mentions_the_threshold():
 def test_readme_theory_block_matches_actual_output(capsys):
     """Guards against the README drifting from the code it quotes."""
     from pathlib import Path
-    readme = Path("README.md").read_text()
+    readme = (Path(__file__).resolve().parent.parent / "README.md").read_text()
     main(["theory", "--n", "800", "--d", "200", "--m", "100"])
     out = capsys.readouterr().out
     for line in out.strip().splitlines():

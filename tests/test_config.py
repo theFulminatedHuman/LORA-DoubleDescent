@@ -50,7 +50,10 @@ def test_apply_config_requires_dataclass():
 def test_shipped_configs_are_valid():
     """Every config committed to configs/ must load against its dataclass."""
     from pathlib import Path
-    for path in sorted(Path("configs").glob("*.yaml")):
+    root = Path(__file__).resolve().parent.parent
+    paths = sorted((root / "configs").glob("*.yaml"))
+    assert paths, "no configs found"
+    for path in paths:
         data = load_config(path)
         if "n_finetune" in data:
             pytest.importorskip("torch")
