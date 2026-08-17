@@ -54,16 +54,35 @@ class CovarianceSpec:
 
 @dataclass(frozen=True)
 class TeacherSpec:
-    """The true low-rank update the fine-tuning task requires."""
+    """The true low-rank update the fine-tuning task requires.
+
+    ``whitened`` selects *which* spectrum is held fixed, and the choice decides
+    what a sweep over the feature decay ``alpha`` can possibly measure:
+
+    ``True`` (default)
+        Prescribe the spectrum of the **whitened** update ``dW_star Sigma^{1/2}``.
+        The whitened problem is then literally independent of ``alpha``, which
+        makes theory-vs-experiment comparisons sharp -- and makes an ``alpha``
+        sweep a *falsification test* of the claim that ``Sigma`` cancels from the
+        noise term (§2): if it does, the risk must not move at all.
+
+    ``False``
+        Prescribe the spectrum of the raw update ``dW_star`` instead. Now the
+        whitened spikes ``theta_k = sigma_k(dW_star Sigma^{1/2})`` genuinely
+        depend on ``alpha``, which is the practically relevant question: for a
+        *fixed required update*, does a faster-decaying base spectrum change the
+        rank you should use?
+    """
 
     m: int
     rank: int = 5
     theta: tuple[float, ...] | None = None
     theta_top: float = 3.0
     decay: float = 1.0
+    whitened: bool = True
 
     def spectrum(self) -> np.ndarray:
-        """Spike strengths, either given explicitly or a geometric ladder."""
+        """Prescribed spike strengths, either given explicitly or a geometric ladder."""
         if self.theta is not None:
             return np.asarray(self.theta, dtype=float)
         return self.theta_top * (float(self.decay) ** np.arange(self.rank))
@@ -96,6 +115,17 @@ class SpikedTask:
         diff = (dW_hat - self.dW_star) * self._sqrt_lam[None, :]
         return float(np.sum(diff**2))
 
+    def whitened_spectrum(self, k: int | None = None) -> np.ndarray:
+        """Singular values of ``dW_star Sigma**0.5`` -- the ``theta`` the theory uses.
+
+        Always measured from the realised task rather than assumed, so it stays
+        correct under ``TeacherSpec(whitened=False)`` where the whitened spikes
+        are induced by the covariance instead of prescribed.
+        """
+        sv = np.linalg.svd(self.dW_star * self._sqrt_lam[None, :], compute_uv=False)
+        k = len(self.theta) if k is None else k
+        return sv[:k]
+
 
 def make_task(
     cov: CovarianceSpec,
@@ -117,7 +147,9 @@ def make_task(
     U = np.linalg.qr(rng.normal(size=(m, r0)))[0]
     V = np.linalg.qr(rng.normal(size=(d, r0)))[0]
     S = (U * theta) @ V.T
-    dW_star = S / sqrt_lam[None, :]          # == S @ Sigma^{-1/2}
+    # whitened: dW_star = S @ Sigma^{-1/2}, so the whitened spikes are exactly theta.
+    # otherwise: the raw spikes are theta and the whitened ones are induced by Sigma.
+    dW_star = S / sqrt_lam[None, :] if teacher.whitened else S
 
     return SpikedTask(
         dW_star=dW_star,

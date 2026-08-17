@@ -39,9 +39,14 @@ Keep exactly the adapter directions whose signal strength clears the noise bulk.
   tuning until one appears, the no-go theorem says precisely when it cannot —
   and §5 of the theory says exactly which assumption to break to get one.
 - **A rank-selection rule you can actually use**, with data-scaling
-  (`n_c(θ) = σ²√(md)/θ² + d + 1`: halve a direction's strength, quadruple the data)
-  and a dependence on the base model's feature spectrum through
-  `d_eff = (tr Σ)²/‖Σ‖_F²` rather than nominal width.
+  `n_c(θ) = σ²√(md)/θ² + d + 1` — halve a direction's strength, quadruple the data.
+- **A falsifiable structural claim, tested in both directions.** `Σ` cancels from
+  the noise term, so the detection threshold contains no `Σ` at all. Holding the
+  whitened spectrum fixed, `d_eff` moves by 80× and the risk is *identical to six
+  decimals*. Holding the raw update fixed instead, the threshold stays flat while
+  the weakest spike is compressed past it. So a faster-decaying base spectrum does
+  not act like a narrower model in any variance sense — it compresses weak update
+  directions below a **fixed** threshold.
 - **Everything is validated, not asserted.** Each closed form is checked against
   Monte-Carlo; the theory-vs-experiment error is *reported*, including where it
   degrades and why.
@@ -83,9 +88,18 @@ peak reachable     False
 | BBP threshold `θ_c = s(md)^{1/4}`, outlier location, both overlap formulas | matches Monte-Carlo to **< 1.5%** |
 | OLS noise scale `s = σ/√(n−d−1)` (not `σ/√n`) | matches to **< 1%**; the naive form is off by `n/(n−d−1)` — 2× at `n=2d` |
 | Closed-form risk curve vs the exact solver | median relative error **3.4%** (`n/d=20`), **5.9%** (`n/d=5`), **11.3%** (`n/d=2`); argmin matches exactly in all three |
-| `r_opt` = count of spikes above threshold | measured argmin matches the BBP count |
+| `r_opt` = count of spikes above threshold | measured argmin matches the BBP count **once `n ≳ 4d`** |
 | No interior peak for a single linear adapter | verified over 300 random `(n,d,m)`; every measured curve is a U rising to a plateau |
 | `r_interp` collapses to `min(m,n)` when `n ≤ d_eff` | exact |
+
+**Where the theory stops, and why that matters.** The BBP rule assumes a
+determined design. Sweeping `n` at fixed rank, the measured optimum collapses to
+**zero at exactly `n = d`** — the best adapter is no adapter — because the
+ridgeless fit is catastrophically ill-conditioned there. That is a genuine
+double-descent peak, but it lives on the **`n/d` axis, not the rank axis**.
+Sweeping rank at fixed `n` never produces one. The two axes are not
+interchangeable, and treating rank as a stand-in for width is exactly the error
+the headline question invites.
 
 The residual error at `n = 2d` is honest and explained: the OLS noise is
 `(σ/√n)·G·W⁻¹` with `W` a sample covariance, so its spectrum is a free
@@ -98,7 +112,7 @@ correction fixes the second moment but not the full shape.
 |---|---|
 | ![rank sweep](docs/figures/rank_sweep.png) | Measured vs predicted risk, and the bias/variance/distortion split. |
 | ![optimal rank vs n](docs/figures/optimal_rank_vs_n.png) | Optimal rank climbs with data, then **saturates** at the true rank. |
-| ![optimal rank vs alpha](docs/figures/optimal_rank_vs_alpha.png) | Faster-decaying base features behave like a narrower model. |
+| ![optimal rank vs alpha](docs/figures/optimal_rank_vs_alpha.png) | Faster-decaying base features need less rank — and the mechanism: the threshold is flat, the signal moves. |
 | ![real lora](docs/figures/real_lora_sweep.png) | Gradient-trained LoRA on a small transformer, against `P(r)=N`. |
 
 ---

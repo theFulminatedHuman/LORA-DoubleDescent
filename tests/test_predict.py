@@ -53,9 +53,20 @@ def test_optimal_rank_is_monotone_in_n():
 
 
 def test_critical_sample_size_scales_inverse_square():
-    n1 = critical_sample_size(1.0, 100, 200, 1.0)
-    n2 = critical_sample_size(0.5, 100, 200, 1.0)
-    assert n2 == pytest.approx(4 * n1, rel=1e-9)
+    """The statistical term scales as theta^-2; the d+1 offset is additive."""
+    m, d = 100, 200
+    n1 = critical_sample_size(1.0, m, d, 1.0)
+    n2 = critical_sample_size(0.5, m, d, 1.0)
+    assert (n2 - d - 1) == pytest.approx(4 * (n1 - d - 1), rel=1e-9)
+
+
+def test_critical_sample_size_agrees_with_optimal_rank_at_the_boundary():
+    """n_c must be the exact n at which optimal_rank starts counting the spike."""
+    theta = np.array([1.3])
+    m, d, sigma = 100, 200, 1.0
+    n_c = critical_sample_size(1.3, m, d, sigma)
+    assert optimal_rank(theta, m, d, sigma, int(np.ceil(n_c)) + 1) == 1
+    assert optimal_rank(theta, m, d, sigma, int(np.floor(n_c)) - 1) == 0
 
 
 def test_interpolation_rank_collapses_to_min_m_n():

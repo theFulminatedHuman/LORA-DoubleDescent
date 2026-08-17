@@ -86,13 +86,20 @@ def optimal_rank(theta: np.ndarray, m: int, d: int, sigma: float, n: int) -> int
 def critical_sample_size(theta_k: float, m: int, d: int, sigma: float) -> float:
     """Smallest ``n`` at which a spike of strength ``theta_k`` becomes detectable.
 
-    Inverting ``theta_k > sigma (m d)**0.25 / sqrt(n)`` gives
-    ``n_c = sigma**2 sqrt(m d) / theta_k**2``: to resolve an adapter direction
-    half as strong you need four times the data.
+    Inverting the *corrected* threshold ``theta_k > sigma (m d)**0.25 / sqrt(n - d - 1)``
+    gives
+
+        n_c = sigma**2 sqrt(m d) / theta_k**2  +  d + 1.
+
+    The first term is the statistical cost of resolving the direction -- halve a
+    direction's strength and you need four times the data -- and the ``d + 1``
+    offset is the price of estimating the regression itself. Inverting the naive
+    ``sigma/sqrt(n)`` threshold instead drops that offset and disagrees with
+    :func:`optimal_rank` near the boundary.
     """
     if theta_k <= 0:
         return float("inf")
-    return float(sigma**2 * np.sqrt(m * d) / theta_k**2)
+    return float(sigma**2 * np.sqrt(m * d) / theta_k**2 + d + 1)
 
 
 def interpolation_rank(n: int, m: int, d_eff: float) -> float | None:
@@ -151,8 +158,14 @@ def equivalent_ridge(singular_values: np.ndarray, r: int) -> float:
     def dof(lam: float) -> float:
         return float(np.sum(sv2 / (sv2 + lam)))
 
+    # Geometric bisection: each step halves the log-interval, so ~60 iterations
+    # exhaust double precision over the ~55-decade bracket below. The relative
+    # width check exits earlier still on easy targets -- this runs once per
+    # (rank, seed) across every sweep, so the constant matters.
     lo, hi = 1e-18, max(1.0, float(sv2.max()) * 1e6)
-    for _ in range(200):
+    for _ in range(100):
+        if hi / lo < 1.0 + 1e-12:
+            break
         mid = np.sqrt(lo * hi)
         if dof(mid) > r:
             lo = mid

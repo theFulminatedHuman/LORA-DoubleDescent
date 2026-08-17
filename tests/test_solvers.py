@@ -98,3 +98,36 @@ def test_sample_shapes_and_mismatch_guard():
     assert X.shape == (30, 50) and Z.shape == (10, 50)
     with pytest.raises(ValueError, match="sample-count mismatch"):
         fit_rank_constrained(X, Z[:, :10], [1])
+
+
+def test_sigma_cancels_from_the_noise_when_whitened_spectrum_is_fixed():
+    """Falsification test for section 2: with theta fixed, the decay must do nothing.
+
+    d_eff varies by ~80x across these alphas. If Sigma leaked into the noise
+    term, the risk would move; it must not.
+    """
+    from ldd.experiments.sweeps import SweepConfig, rank_sweep
+
+    best = []
+    for alpha in (0.0, 1.0, 2.0):
+        df = rank_sweep(
+            SweepConfig(n=400, d=100, m=50, alpha=alpha, seeds=2,
+                        max_rank=12, whitened=True)
+        )
+        best.append(float(df["risk_mean"].min()))
+    assert np.allclose(best, best[0], rtol=1e-9)
+
+
+def test_raw_teacher_makes_spikes_depend_on_the_feature_decay():
+    """With the *raw* update fixed, the decay acts on the signal, not the threshold."""
+    from ldd.experiments.sweeps import SweepConfig, rank_sweep
+
+    rows = [
+        rank_sweep(SweepConfig(n=400, d=100, m=50, alpha=a, seeds=2,
+                               max_rank=12, whitened=False))
+        for a in (0.0, 2.0)
+    ]
+    theta_c = [float(r["theta_c"].iloc[0]) for r in rows]
+    theta_min = [float(r["theta_min_eff"].iloc[0]) for r in rows]
+    assert theta_c[0] == pytest.approx(theta_c[1], rel=1e-12)   # threshold is flat
+    assert theta_min[1] < theta_min[0]                          # weak spike compressed

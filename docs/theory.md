@@ -135,19 +135,47 @@ Two consequences that are directly useful in practice:
 
 ### 3.2 Where the base model's feature spectrum enters
 
-Since `Σ` cancels from the noise, it acts only through the spikes
-`θ_k = σ_k(ΔW⋆ Σ^{1/2})`. When `Σ` is effectively low-rank, the useful width is
-the participation ratio
+Since `Σ` cancels from the noise (§2), it acts **only** through the spikes
+`θ_k = σ_k(ΔW⋆ Σ^{1/2})`. The threshold `θ_c` in (4) contains no `Σ` at all.
+This is a sharp, falsifiable claim, and it is tested in both directions.
 
-```
-d_eff = (tr Σ)² / ‖Σ‖_F².                                                     (9)
-```
+**Direction 1 — hold the whitened spectrum fixed; `α` must do nothing.** Fixing
+`θ` by construction (`TeacherSpec(whitened=True)`) and sweeping the decay:
 
-For an isotropic spectrum `d_eff = d`; for a power law `λ_j ∝ j^{-α}` with
-`α > 1/2` it converges to a constant **independent of `d`**
-(`test_effective_dimension_saturates_in_width_for_steep_spectra`). A base model
-with fast-decaying features therefore behaves like a much narrower one, and
-widening the backbone does not by itself change the rank at which variance turns on.
+| `α` | 0.0 | 0.5 | 1.0 | 1.5 | 2.0 |
+|---|---|---|---|---|---|
+| `d_eff` | 200.0 | 122.7 | 21.1 | 5.1 | **2.5** |
+| best risk | 2.551324 | 2.551324 | 2.551324 | 2.551324 | 2.551324 |
+
+The effective dimension moves by a factor of 80 and the risk is identical to six
+decimals. `Σ` really does cancel.
+
+**Direction 2 — hold the raw update fixed; now `α` acts, through the signal
+alone.** With `TeacherSpec(whitened=False)` the spikes become
+`θ_k = σ_k(ΔW⋆ Σ^{1/2})` and depend on the decay:
+
+| `α` | 0.0 | 1.0 | 1.5 | 2.0 |
+|---|---|---|---|---|
+| weakest spike `θ_{r⋆}` | 1.229 | 1.025 | 0.711 | **0.445** |
+| threshold `θ_c` | 0.4859 | 0.4859 | 0.4859 | 0.4859 |
+| optimal rank (measured) | 5 | 5 | 4 | 3 |
+
+The threshold is **flat** while the weakest spike is compressed past it. So the
+correct statement is not "fast-decaying features act like a narrower model" in
+any variance sense — the noise is untouched — but rather:
+
+> A faster-decaying base spectrum **compresses the weak directions of the
+> required update below a fixed detection threshold**, so fewer ranks are worth
+> keeping.
+
+The participation ratio
+```
+d_eff = (tr Σ)² / ‖Σ‖_F²                                                      (9)
+```
+remains the right summary of how many feature directions are usable — for a
+power law `λ_j ∝ j^{-α}` with `α > 1/2` it converges to a constant independent of
+`d` (`test_effective_dimension_saturates_in_width_for_steep_spectra`) — but it
+enters the *interpolation* count (11), not the detection threshold.
 
 ---
 
@@ -174,6 +202,33 @@ coinciding in all three. The residual at `n = 2d` is the separable-covariance
 shape distortion — `N = (σ/√n)·G·W⁻¹` with `W` a sample covariance, whose spectrum
 is a free multiplicative convolution rather than exactly Marchenko-Pastur. The
 scale correction (3) captures its second moment but not its full shape.
+
+### 4.1b Regime of validity — and a peak that *is* real
+
+The derivation in §2 assumes a determined design (`n > d`), and the measured
+optimal rank tracks the BBP rule (7) closely once `n ≳ 4d`. It does **not** hold
+near or below `n = d`, and the way it fails is itself informative:
+
+| `n/d` | measured `r_opt` | BBP `r_opt` |
+|---|---|---|
+| 0.125 – 0.5 | 1 – 2 | 2 – 5 |
+| **1.0** | **0** | 5 |
+| 2.0 | 4 | 5 |
+| ≥ 4.0 | 5 | 5 |
+
+At exactly `n = d` the measured optimum **collapses to zero** — the best adapter
+is no adapter at all. This is the classical ridgeless catastrophe: the design's
+smallest singular value approaches zero, the fitted update explodes in norm, and
+every rank is worse than doing nothing.
+
+The important reading is that **this is a double-descent peak on the `n/d` axis,
+not on the rank axis.** Sweeping `n` at fixed rank produces the textbook
+divergence at the interpolation threshold; sweeping rank at fixed `n` never does
+(§4.2). The two axes are not interchangeable, and conflating them is precisely
+the error the headline question invites. Below `n = d` the fit is row-space
+determined and the BBP formulas — derived from an inverse-Wishart expansion that
+requires `n > d + 1` — simply do not apply; `noise_scale` falls back to `σ/√n`
+and is flagged rather than silently trusted.
 
 ### 4.2 The no-go theorem
 

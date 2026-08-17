@@ -39,6 +39,7 @@ class SweepConfig:
     decay: float = 0.8
     seeds: int = 8
     max_rank: int | None = None
+    whitened: bool = True
 
     def as_dict(self) -> dict:
         return asdict(self)
@@ -58,7 +59,8 @@ def rank_sweep(cfg: SweepConfig) -> pd.DataFrame:
     """
     cov = CovarianceSpec(d=cfg.d, alpha=cfg.alpha)
     teacher = TeacherSpec(
-        m=cfg.m, rank=cfg.teacher_rank, theta_top=cfg.theta_top, decay=cfg.decay
+        m=cfg.m, rank=cfg.teacher_rank, theta_top=cfg.theta_top, decay=cfg.decay,
+        whitened=cfg.whitened,
     )
     ranks = _ranks(cfg)
 
@@ -66,9 +68,11 @@ def rank_sweep(cfg: SweepConfig) -> pd.DataFrame:
     train = np.zeros_like(risks)
     ridge = np.zeros_like(risks)
     interp_ranks = np.empty(cfg.seeds)
+    thetas = np.zeros((cfg.seeds, cfg.teacher_rank))
 
     for si in range(cfg.seeds):
         task = make_task(cov, teacher, sigma_noise=cfg.sigma, seed=si)
+        thetas[si] = task.whitened_spectrum(cfg.teacher_rank)
         X, Z = task.sample(cfg.n)
         fits = fit_rank_constrained(X, Z, ranks)
         interp_ranks[si] = min_norm_rank(Z, X)
@@ -80,7 +84,10 @@ def rank_sweep(cfg: SweepConfig) -> pd.DataFrame:
             train[si, ri] = training_error(fits[r], X, Z)
             ridge[si, ri] = equivalent_ridge(sv, int(r))
 
-    theta = teacher.spectrum()
+    # Use the *realised* whitened spectrum, not the prescribed one: under
+    # TeacherSpec(whitened=False) the two differ, and the theory is stated in
+    # terms of the whitened spikes.
+    theta = thetas.mean(axis=0)
     pred = risk_curve(theta, cfg.m, cfg.d, cfg.sigma, cfg.n, ranks=ranks)
     d_eff = effective_dimension(cov.eigenvalues())
 
@@ -106,6 +113,8 @@ def rank_sweep(cfg: SweepConfig) -> pd.DataFrame:
             "d_eff": d_eff,
             "theta_c": pred["theta_c"],
             "r_opt_pred": optimal_rank(theta, cfg.m, cfg.d, cfg.sigma, cfg.n),
+            "theta_top_eff": float(theta[0]),
+            "theta_min_eff": float(theta[-1]),
             "r_interp_pred": interpolation_rank(cfg.n, cfg.m, d_eff),
             "r_interp_emp": interp_ranks.mean(),
             "peak_reachable": peak_is_reachable(cfg.n, cfg.m, d_eff),
@@ -131,6 +140,9 @@ def sample_size_phase(
         rows.append(
             {
                 "n": n,
+                "d": cfg.d,
+                "m": cfg.m,
+                "n_over_d": n / cfg.d,
                 "r_opt_emp": best,
                 "r_opt_pred_curve": best_pred,
                 "r_opt_pred_bbp": int(sub["r_opt_pred"].iloc[0]),
@@ -139,6 +151,10 @@ def sample_size_phase(
                 "risk_at_best": float(sub["risk_mean"].min()),
                 "d_eff": float(sub["d_eff"].iloc[0]),
                 "peak_reachable": bool(sub["peak_reachable"].iloc[0]),
+                # The BBP derivation assumes a determined design (n > d). Near and
+                # below n = d the ridgeless fit is catastrophically ill-conditioned
+                # and the optimal rank collapses toward 0 regardless of the spikes.
+                "theory_applicable": bool(n > 2 * cfg.d),
             }
         )
     return pd.DataFrame(rows)
@@ -163,6 +179,10 @@ def spectrum_sweep(cfg: SweepConfig, alphas: list[float] | None = None) -> pd.Da
                 "r_opt_pred_bbp": int(sub["r_opt_pred"].iloc[0]),
                 "risk_at_best": float(sub["risk_mean"].min()),
                 "r_interp_pred": sub["r_interp_pred"].iloc[0],
+                "theta_top_eff": float(sub["theta_top_eff"].iloc[0]),
+                "theta_min_eff": float(sub["theta_min_eff"].iloc[0]),
+                "theta_c": float(sub["theta_c"].iloc[0]),
+                "whitened": cfg.whitened,
             }
         )
     return pd.DataFrame(rows)
