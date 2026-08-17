@@ -11,7 +11,26 @@ finds that, in the exactly-solvable case, **it provably does not**.
 
 ---
 
-## The result in one paragraph
+## The headline
+
+**No.** Rank does not play the role of model size — and the search for a
+rank-wise double-descent peak comes up empty on both fronts tested here:
+
+| setting | result |
+|---|---|
+| Single linear adapter, exact global optimum | **Provably** no interior peak (a theorem, §4.2) |
+| 2-layer transformer, LoRA on 4 matrices, GD-trained, 25% label noise, out to `P(r)/N = 18.7` | **Strictly increasing** test loss at all 12 rank steps — no peak |
+
+In the transformer sweep the optimal rank is **`r = 1`**, and pushing to `r = 64`
+costs **+1.47 nats/token** while *training* loss falls from 3.33 to 0.21. The
+interpolation threshold is real — train loss crosses the Bayes error near the
+predicted `r = N/C` — but crossing it produces monotone degradation, not a peak.
+
+The peak does exist, just on a different axis: sweeping `n` at fixed rank, the
+optimal rank collapses to **0 at `n = d`**. Rank and width are not
+interchangeable, and that conflation is exactly what the question invites.
+
+## The theory in one paragraph
 
 For a single linear adapter fit to the global optimum, the rank-`r` matrix
 manifold has `max_r DOF(r) = m·d` degrees of freedom against `n·m` constraints, so
@@ -36,8 +55,14 @@ Keep exactly the adapter directions whose signal strength clears the noise bulk.
 ## Why this is worth reading
 
 - **A negative result with teeth.** Rather than assuming the peak exists and
-  tuning until one appears, the no-go theorem says precisely when it cannot —
-  and §5 of the theory says exactly which assumption to break to get one.
+  tuning until one appears, the no-go theorem says precisely when it cannot,
+  and the transformer experiment then tests every escape hatch the theorem
+  leaves open — composed adapters, non-linearity, GD training, label noise —
+  and still finds no peak. The escape hatches are necessary but not sufficient.
+- **A result you can act on Monday.** With a small, noisy fine-tuning set the
+  optimal rank was **1**, and the usual `r ∈ [8,64]` default was 0.8–1.5
+  nats/token worse. Training loss was *monotonically improving* the whole time,
+  so it could not have told you.
 - **A rank-selection rule you can actually use**, with data-scaling
   `n_c(θ) = σ²√(md)/θ² + d + 1` — halve a direction's strength, quadruple the data.
 - **A falsifiable structural claim, tested in both directions.** `Σ` cancels from
@@ -120,7 +145,7 @@ correction fixes the second moment but not the full shape.
 | ![rank sweep](docs/figures/rank_sweep.png) | Measured vs predicted risk, and the bias/variance/distortion split. |
 | ![optimal rank vs n](docs/figures/optimal_rank_vs_n.png) | Optimal rank climbs with data, then **saturates** at the true rank. |
 | ![optimal rank vs alpha](docs/figures/optimal_rank_vs_alpha.png) | Faster-decaying base features need less rank — and the mechanism: the threshold is flat, the signal moves. |
-| ![real lora](docs/figures/real_lora_sweep.png) | Gradient-trained LoRA on a small transformer, against `P(r)=N`. |
+| ![real lora](docs/figures/real_lora_sweep.png) | Gradient-trained LoRA: train loss dives past the Bayes floor at the `P(r)=N` threshold while test loss rises monotonically — no peak, no second descent. |
 
 ---
 

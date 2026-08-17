@@ -299,10 +299,57 @@ This yields the prediction tested in `ldd.experiments.real_lora`:
 > If a rank-wise peak exists, it sits at **`r_interp = N / C`**, where `N` is the
 > number of fine-tuning target tokens and `C` the per-unit-rank parameter cost.
 
-The experiment reports `P(r)/N` alongside test loss so the peak can be located
-against that prediction, and `ldd.analysis.peaks.detect_peak` requires a
-statistically significant interior maximum *with a lower minimum on both sides* —
-a curve that merely rises to a plateau is correctly reported as "no peak".
+### 5.1 The experiment, and its answer: still no peak
+
+A 2-layer causal transformer (`d_model=64`) is pretrained on Markov chain `A`,
+then LoRA-fine-tuned on chain `B` with `n = 256` sequences (`N = 6144` target
+tokens) and **25% label noise**. Adapters sit on `q_proj, v_proj, fc_in, fc_out`,
+giving `C = 1792` and a predicted threshold `r_interp = 3.43`. Rank is swept
+`1 … 64`, three seeds, base model shared across ranks within a seed.
+
+Every condition from §5 is satisfied — composed adapters, a non-linear
+GD-trained model, and label noise — and the sweep runs to **`P(r)/N = 18.7`**,
+far past the threshold, with the adapter genuinely interpolating (train loss
+`3.334 → 0.207`). The result:
+
+| `r` | 1 | 3 | 4 | 8 | 16 | 32 | 64 |
+|---|---|---|---|---|---|---|---|
+| `P(r)/N` | 0.29 | 0.88 | 1.17 | 2.33 | 4.67 | 9.33 | 18.67 |
+| train | 3.334 | 2.976 | 2.724 | 1.803 | 0.832 | 0.330 | 0.207 |
+| **test** | **3.397** | 3.601 | 3.787 | 4.231 | 4.525 | 4.682 | **4.868** |
+
+**Test loss is strictly increasing at every one of the 12 steps.** The peak test
+reports `no peak`; monotonicity after the minimum is `+1.00`. The optimum is
+`r = 1`, the smallest non-trivial rank (and `r = 0`, the un-adapted base, is
+worse at `≈3.81` — so adapting genuinely helps, just barely).
+
+Two things are worth separating here:
+
+* **The threshold is real.** Train loss crosses the Bayes error (3.077) at
+  `r ≈ 2.5` against the predicted `r_interp = 3.43` — a ~27% miss, which is the
+  right ballpark for a parameter-counting estimate. Beyond that point the
+  adapter is fitting label noise, exactly as the counting argument says.
+* **Crossing it produces no peak.** The classical picture predicts test error
+  rising to a maximum near `P/N ≈ 1` and then *descending* as capacity grows.
+  Here it rises through `P/N = 1` and keeps rising to `P/N = 18.7`, ending
+  `+1.471` nats/token worse than `r = 1` — an excess-over-Bayes 5.6× larger.
+
+So the §5 escape hatches are **necessary but not sufficient**. Depth,
+non-linearity, GD training and label noise together still do not produce
+rank-wise double descent.
+
+The natural reading — offered as interpretation, not as something this
+experiment proves — is that the second descent in width-wise double descent
+comes from the optimiser gaining access to *lower-complexity* interpolants as
+capacity grows. Increasing LoRA rank does not do that: it strictly enlarges a
+perturbation set around a frozen base, adding room to memorise noise without
+supplying any competing pressure toward a simpler solution. That is precisely
+the behaviour of a regularisation knob (§4.3), now observed in the non-linear
+regime where the §4.2 no-go theorem does not apply.
+
+`ldd.analysis.peaks.detect_peak` requires a statistically significant interior
+maximum *with a lower minimum on both sides*, so a curve that merely rises to a
+plateau is correctly reported as "no peak" rather than talked into one.
 
 ---
 
@@ -315,8 +362,9 @@ a curve that merely rises to a plateau is correctly reported as "no peak".
 | How does the answer scale with data? | `r_opt` grows like the count of `θ_k > σ(md)^{1/4}/√n` and saturates at `r⋆`. |
 | Does a wider base model need more rank? | Not by itself. `Σ` cancels from the noise, so the threshold is unmoved; a faster-decaying spectrum reduces the useful rank by compressing weak update directions below it (§3.2). |
 | Does the answer depend on `n` vs `d`? | Yes, and sharply. The BBP rule holds for `n ≳ 4d`; at `n = d` the ridgeless catastrophe drives the optimal rank to **0** (§4.1b). |
-| Can I ever see a double-descent peak in rank? | Only with composed/non-linear adapters and label noise; then it sits at `r = N/C` (§5). |
-| Why do practitioners rarely report one? | Typical `(n, C)` put the threshold far outside the usual `r ∈ [8, 64]` window, so only the regularisation branch is ever traversed. |
+| Can I ever see a double-descent peak in rank? | Not in anything tested here. The single-adapter case is ruled out provably (§4.2); the deep, non-linear, GD-trained, label-noise case shows a strictly increasing curve out to `P/N = 18.7` (§5.1). |
+| Why do practitioners rarely report one? | Because on this evidence there is none to report on the rank axis. Rank traverses only the regularisation branch. |
+| What is the practical cost of over-ranking? | In §5.1, going from the optimal `r=1` to `r=64` costs **+1.47 nats/token** — 5.6× the excess over Bayes — with training loss falling to 0.21 the whole way. Training loss cannot tell you this. |
 
 ## References
 
