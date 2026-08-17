@@ -71,12 +71,19 @@ make test                                    # full suite
 ```
 configuration      n=800  d=200  m=100  alpha=0.0  sigma=1.0
 effective dim      d_eff = 200.0  (nominal d = 200)
-noise scale        s = 0.04093   (naive sigma/sqrt(n) = 0.03536)
-BBP threshold      theta_c = 0.4870
+noise scale        s = 0.04086   (naive sigma/sqrt(n) = 0.03536)
+BBP threshold      theta_c = 0.4859
 spike spectrum     [3.    2.4   1.92  1.536 1.229]
 optimal rank       r_opt = 5
 interp. rank       r_interp = unreachable
 peak reachable     False
+
+per-spike detectability (needs n >= n_c):
+  spike 1: theta=3.000  n_c=   216.7   detected
+  spike 2: theta=2.400  n_c=   225.6   detected
+  spike 3: theta=1.920  n_c=   239.4   detected
+  spike 4: theta=1.536  n_c=   260.9   detected
+  spike 5: theta=1.229  n_c=   294.7   detected
 ```
 
 ---

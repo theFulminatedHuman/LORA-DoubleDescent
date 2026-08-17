@@ -123,3 +123,15 @@ def test_format_real_sweep_mentions_the_threshold():
     from ldd.analysis.report import format_real_sweep
     out = format_real_sweep(_fake_real_sweep([3.6, 3.4, 3.5, 3.9, 4.3, 4.7]))
     assert "P(r)=N" in out and "peak test" in out
+
+
+def test_readme_theory_block_matches_actual_output(capsys):
+    """Guards against the README drifting from the code it quotes."""
+    from pathlib import Path
+    readme = Path("README.md").read_text()
+    main(["theory", "--n", "800", "--d", "200", "--m", "100"])
+    out = capsys.readouterr().out
+    for line in out.strip().splitlines():
+        line = line.strip()
+        if line and not line.startswith("per-spike"):
+            assert line in readme, f"README is stale, missing: {line!r}"
