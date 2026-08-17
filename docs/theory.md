@@ -313,7 +313,8 @@ a curve that merely rises to a plateau is correctly reported as "no peak".
 | Is LoRA rank a model-size axis? | No, for a single linear adapter — provably (§4.2). It is a spectral regulariser (§4.3). |
 | Then how do I pick rank? | Count the directions clearing the BBP threshold, eq. (7). |
 | How does the answer scale with data? | `r_opt` grows like the count of `θ_k > σ(md)^{1/4}/√n` and saturates at `r⋆`. |
-| Does a wider base model need more rank? | Not necessarily — what matters is `d_eff = (tr Σ)²/‖Σ‖_F²`, eq. (9). |
+| Does a wider base model need more rank? | Not by itself. `Σ` cancels from the noise, so the threshold is unmoved; a faster-decaying spectrum reduces the useful rank by compressing weak update directions below it (§3.2). |
+| Does the answer depend on `n` vs `d`? | Yes, and sharply. The BBP rule holds for `n ≳ 4d`; at `n = d` the ridgeless catastrophe drives the optimal rank to **0** (§4.1b). |
 | Can I ever see a double-descent peak in rank? | Only with composed/non-linear adapters and label noise; then it sits at `r = N/C` (§5). |
 | Why do practitioners rarely report one? | Typical `(n, C)` put the threshold far outside the usual `r ∈ [8, 64]` window, so only the regularisation branch is ever traversed. |
 
