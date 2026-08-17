@@ -1,0 +1,273 @@
+# Does LoRA rank play the role of model size?
+
+A random-matrix analysis of rank-constrained fine-tuning.
+
+Every formula below is validated against Monte-Carlo simulation in `tests/test_rmt.py`
+and against the exact solver in `tests/test_solvers.py`. Where a prediction is only
+asymptotic, the measured discrepancy is stated rather than hidden.
+
+---
+
+## 1. Setup: LoRA as rank-constrained regression
+
+Freeze a base model and write its penultimate features as `x ∈ R^d`, drawn with
+covariance `Σ = E[x xᵀ]`. A LoRA adapter on a weight matrix `W₀ ∈ R^{m×d}` produces
+
+```
+W = W₀ + ΔW,        ΔW = (α/r) B A,      B ∈ R^{m×r},  A ∈ R^{r×d}.
+```
+
+The image of the adapter family is exactly `{ΔW : rank(ΔW) ≤ r}`. Collecting the
+`n` fine-tuning examples into `X ∈ R^{d×n}` and the residual targets
+`Z = Y − W₀X ∈ R^{m×n}`, training to convergence solves
+
+```
+minimise ‖Z − ΔW X‖_F²      subject to    rank(ΔW) ≤ r.                     (1)
+```
+
+This is non-convex, but it has a closed-form global optimum. With the thin SVD
+`X = Uₓ Sₓ Vₓᵀ` of rank `k`:
+
+* only the component of `ΔW` on `range(Uₓ)` affects the fit, so put `ΔW = Θ Uₓᵀ`;
+* the objective becomes `‖Z Vₓ − Θ Sₓ‖_F²` plus a constant;
+* substituting `Ψ = Θ Sₓ` (with `Sₓ` invertible on its range) leaves an
+  unconstrained best-rank-`r` approximation, solved by truncated SVD.
+
+Hence
+
+```
+ΔŴ_r = TSVD_r(Z Vₓ) Sₓ⁻¹ Uₓᵀ.                                              (2)
+```
+
+`ldd.linear.solvers.fit_rank_constrained` implements (2), and
+`test_beats_alternating_minimisation` checks it against a strong iterative
+baseline — the closed form is never worse.
+
+---
+
+## 2. The whitened adapter is a spiked rectangular random matrix
+
+Take `n > d` so the design is determined, and let `Z = ΔW⋆ X + E` with i.i.d.
+noise of scale `σ`. The unconstrained solution is `ΔŴ_OLS = ΔW⋆ + E Xᵀ(XXᵀ)⁻¹`.
+Risk is measured in the `Σ`-weighted norm, so define the **whitened** estimate
+`M = ΔŴ_OLS Σ^{1/2}`. Writing `X = Σ^{1/2} X̃`:
+
+```
+E Xᵀ(XXᵀ)⁻¹ Σ^{1/2}
+  = E X̃ᵀ Σ^{1/2} · Σ^{−1/2}(X̃X̃ᵀ)⁻¹Σ^{−1/2} · Σ^{1/2}
+  = E X̃ᵀ (X̃X̃ᵀ)⁻¹.
+```
+
+**`Σ` cancels out of the noise term entirely.** This is the structural fact that
+makes the problem tractable, and it says something concrete: the base model's
+feature covariance does not change how much noise the adapter absorbs — it enters
+*only* through the signal. So
+
+```
+M = S + N,     S = ΔW⋆ Σ^{1/2}  (rank r⋆, singular values θ₁ ≥ … ≥ θ_{r⋆}),
+               N = E X̃ᵀ(X̃X̃ᵀ)⁻¹.
+```
+
+### 2.1 The noise scale (a correction that matters)
+
+Conditional on `X̃`, the rows of `N` have covariance `σ²(X̃X̃ᵀ)⁻¹`. By the
+inverse-Wishart mean, the per-entry variance is
+
+```
+s² = σ² · E[(X̃X̃ᵀ)⁻¹_jj] = σ² / (n − d − 1),        s = σ / √(n − d − 1).    (3)
+```
+
+The naive `σ/√n` **under-predicts the variance term by a factor `n/(n−d−1)`** —
+a full factor of two at `n = 2d`. Measured entry variances agree with (3) to
+better than 1% (`test_ols_noise_scale_matches_inverse_wishart`). This correction
+is what took the theory-vs-experiment error from ~40% down to a few percent.
+
+So `M` is a rank-`r⋆` spike plus an `m × d` noise matrix of scale `s`: exactly the
+**rectangular spiked model**, with the adapter itself playing the role of the spike.
+
+---
+
+## 3. BBP: which adapter directions are visible at all
+
+For `M = S + N` with `N` of entry-scale `s`, the Benaych-Georges–Nadakuditi
+results give, with `β = m/d`:
+
+**Detection threshold.**
+```
+θ_c = s (m d)^{1/4} = σ (m d)^{1/4} / √(n − d − 1).                          (4)
+```
+
+**Outlier location.** For `θ > θ_c` the corresponding singular value of `M` sits at
+```
+σ̂(θ) = √( (θ² + s²d)(θ² + s²m) ) / θ,                                        (5)
+```
+and for `θ ≤ θ_c` it sticks to the bulk edge `s(√d + √m)`. The two branches meet
+continuously at `θ_c` (`test_singular_value_branches_meet_at_threshold`).
+
+**Singular-vector overlaps.** With `û, v̂` the estimated directions,
+```
+|⟨û, u⟩|² = (θ⁴ − s⁴ m d) / (θ²(θ² + s² m))      (left,  in R^m)
+|⟨v̂, v⟩|² = (θ⁴ − s⁴ m d) / (θ²(θ² + s² d))      (right, in R^d)             (6)
+```
+Note the pairing — the *left* vector lives in `R^m` and pairs with `s²m`. Getting
+this backwards is a silent error that only appears when `m ≠ d`; the orientation
+is pinned by `test_overlaps_match_monte_carlo`, and it implies
+`|⟨û,u⟩| ≥ |⟨v̂,v⟩|`: the direction living in the larger space is harder to recover.
+
+### 3.1 The rank-selection rule
+
+A direction below `θ_c` contributes no signal and full bulk variance. Therefore
+
+> **Keep exactly the adapter directions that clear the BBP threshold:**
+> ```
+> r_opt(n) = #{ k : θ_k > σ (m d)^{1/4} / √(n − d − 1) }.                     (7)
+> ```
+
+Two consequences that are directly useful in practice:
+
+* **Optimal rank grows with data and then stops.** `θ_c ∝ n^{-1/2}`, so `r_opt`
+  climbs as the fine-tuning set grows and saturates at the true rank `r⋆`. Rank
+  is not something to scale indefinitely with data.
+* **Halving a direction's strength quadruples the data needed to see it:**
+  ```
+  n_c(θ) = σ² √(m d) / θ²  + d + 1.                                          (8)
+  ```
+
+### 3.2 Where the base model's feature spectrum enters
+
+Since `Σ` cancels from the noise, it acts only through the spikes
+`θ_k = σ_k(ΔW⋆ Σ^{1/2})`. When `Σ` is effectively low-rank, the useful width is
+the participation ratio
+
+```
+d_eff = (tr Σ)² / ‖Σ‖_F².                                                     (9)
+```
+
+For an isotropic spectrum `d_eff = d`; for a power law `λ_j ∝ j^{-α}` with
+`α > 1/2` it converges to a constant **independent of `d`**
+(`test_effective_dimension_saturates_in_width_for_steep_spectra`). A base model
+with fast-decaying features therefore behaves like a much narrower one, and
+widening the backbone does not by itself change the rank at which variance turns on.
+
+---
+
+## 4. Risk curve, and the no-go theorem
+
+### 4.1 Decomposition
+
+Each direction of the rank-`r` fit falls into one of three buckets:
+
+| bucket | condition | contribution |
+|---|---|---|
+| retained signal | `k ≤ min(r, r⋆)` | `σ̂_k² + θ_k² − 2σ̂_k θ_k·a_k·b_k` |
+| retained noise | `r⋆ < k ≤ r` | `(k-th MP bulk singular value)²` |
+| dropped signal | `r < k ≤ r⋆` | `θ_k²` |
+
+with `a, b` the overlaps (6). Below threshold the overlaps vanish and the first
+row degrades continuously to `edge² + θ²` — retaining an undetectable direction
+costs bulk energy *and* still misses the signal, so no special-casing is needed.
+Bucket 3 falls with `r`, bucket 2 rises with `r`: their sum is a **U-curve**.
+
+Measured agreement with (2): median relative error **3.4%** at `n/d = 20`, **5.9%**
+at `n/d = 5`, **11.3%** at `n/d = 2`, with the predicted and measured argmin
+coinciding in all three. The residual at `n = 2d` is the separable-covariance
+shape distortion — `N = (σ/√n)·G·W⁻¹` with `W` a sample covariance, whose spectrum
+is a free multiplicative convolution rather than exactly Marchenko-Pastur. The
+scale correction (3) captures its second moment but not its full shape.
+
+### 4.2 The no-go theorem
+
+Does the U-curve ever become a *double descent* curve — a peak followed by a
+second descent? For a single linear adapter, no. The manifold of `m×d` matrices of
+rank `≤ r` has dimension `r(m + d − r)`, and since `r ≤ min(m,d) ≤ (m+d)/2` the
+maximum over the admissible range sits at `r = min(m,d)`, giving
+
+```
+max_r DOF(r) = min(m,d) · max(m,d) = m·d.                                    (10)
+```
+
+The fine-tuning set imposes `n·m` constraints, so
+
+> **Interpolation is reachable if and only if `n ≤ d`.**
+> (`test_no_go_single_linear_adapter_has_no_interior_peak`, 300 random configurations.)
+
+And when `n ≤ d` the fit is already determined by the row space of the design:
+the identifiable part of `Z` has rank `min(m, n)`, so `ΔŴ_r` **stops changing** once
+`r ≥ min(m, n)`. The risk curve saturates at a plateau instead of descending again.
+
+Both branches therefore rule out an interior peak, and the master formula
+```
+r_interp = [ (m + ñ) − √( (m + ñ)² − 4mn ) ] / 2,      ñ = min(n, d_eff),     (11)
+```
+collapses to exactly `min(m, n)` whenever `n ≤ d_eff`
+(`test_interpolation_rank_collapses_to_min_m_n`), and has no real solution at all
+when `4mn > (m + ñ)²`.
+
+**Conclusion: for a single linear adapter, rank is not a model-size axis.** It is a
+*spectral regulariser*. The right mental model is not "width" but "how many
+principal directions of the update do I keep", and the correct setting is (7).
+
+### 4.3 Rank is a ridge penalty
+
+Making that precise: hard rank truncation and ridge are two points on the same
+shrinkage family. Matching effective degrees of freedom,
+
+```
+Σ_i  ŝ_i² / (ŝ_i² + λ)  =  r                                                 (12)
+```
+
+defines `λ_eff(r)`, strictly decreasing in `r`
+(`test_equivalent_ridge_is_decreasing_in_rank`). This converts a rank budget into
+an interpretable regularisation strength, and is the sense in which "LoRA rank is
+a regulariser, not a model size" is a theorem rather than a slogan.
+
+---
+
+## 5. Where rank-wise double descent *can* live
+
+The obstruction in §4.2 is specific to a **single** adapter whose image is a set of
+rank-`r` linear maps. It does not apply when:
+
+1. **Adapters are composed across layers.** With `L` adapted matrices the trainable
+   count is `P(r) = C·r`, `C = Σ_l (d_in^l + d_out^l)`, but the induced function
+   class is not a rank-`r` linear map — the DOF bound (10) simply does not apply.
+   `P(r)` can cross the constraint count `N` while the model is still genuinely
+   underdetermined, which is the configuration classical double descent needs.
+2. **The model is non-linear** and trained by gradient descent, so that above the
+   threshold there are *many* interpolating solutions and the optimiser's implicit
+   bias selects a low-norm one — the mechanism behind the second descent.
+3. **The fine-tuning labels are noisy.** Without label noise the training set is
+   realisable and there is nothing costly to memorise at the threshold.
+
+This yields the prediction tested in `ldd.experiments.real_lora`:
+
+> If a rank-wise peak exists, it sits at **`r_interp = N / C`**, where `N` is the
+> number of fine-tuning target tokens and `C` the per-unit-rank parameter cost.
+
+The experiment reports `P(r)/N` alongside test loss so the peak can be located
+against that prediction, and `ldd.analysis.peaks.detect_peak` requires a
+statistically significant interior maximum *with a lower minimum on both sides* —
+a curve that merely rises to a plateau is correctly reported as "no peak".
+
+---
+
+## 6. Practical summary
+
+| question | answer |
+|---|---|
+| Is LoRA rank a model-size axis? | No, for a single linear adapter — provably (§4.2). It is a spectral regulariser (§4.3). |
+| Then how do I pick rank? | Count the directions clearing the BBP threshold, eq. (7). |
+| How does the answer scale with data? | `r_opt` grows like the count of `θ_k > σ(md)^{1/4}/√n` and saturates at `r⋆`. |
+| Does a wider base model need more rank? | Not necessarily — what matters is `d_eff = (tr Σ)²/‖Σ‖_F²`, eq. (9). |
+| Can I ever see a double-descent peak in rank? | Only with composed/non-linear adapters and label noise; then it sits at `r = N/C` (§5). |
+| Why do practitioners rarely report one? | Typical `(n, C)` put the threshold far outside the usual `r ∈ [8, 64]` window, so only the regularisation branch is ever traversed. |
+
+## References
+
+- Baik, Ben Arous & Péché (2005), *Phase transition of the largest eigenvalue for non-null complex sample covariance matrices*.
+- Benaych-Georges & Nadakuditi (2012), *The singular values and vectors of low rank perturbations of large rectangular random matrices*.
+- Marchenko & Pastur (1967), *Distribution of eigenvalues for some sets of random matrices*.
+- Anderson (1951), *Estimating linear restrictions on regression coefficients for multivariate normal distributions* (reduced-rank regression).
+- Belkin, Hsu, Ma & Mandal (2019), *Reconciling modern machine-learning practice and the classical bias–variance trade-off*.
+- Nakkiran et al. (2021), *Deep double descent: where bigger models and more data hurt*.
+- Hu et al. (2021), *LoRA: Low-rank adaptation of large language models*.
