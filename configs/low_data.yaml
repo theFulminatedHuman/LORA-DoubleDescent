@@ -1,0 +1,11 @@
+# Small fine-tuning set (n < d): the row-space-determined regime where the
+# rank-r fit saturates at r = min(m, n) instead of descending a second time.
+n: 60
+d: 300
+m: 100
+alpha: 0.5
+sigma: 1.0
+teacher_rank: 5
+theta_top: 4.0
+decay: 0.8
+seeds: 6

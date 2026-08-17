@@ -21,6 +21,7 @@ import pandas as pd
 
 from .analysis.peaks import detect_peak
 from .cache import ResultCache
+from .config import apply_config, load_config
 from .experiments.sweeps import SweepConfig, rank_sweep, sample_size_phase, spectrum_sweep
 from .linear.teacher import CovarianceSpec, TeacherSpec
 from .rmt.predict import (
@@ -37,51 +38,64 @@ FIG_DIR = Path("docs/figures")
 
 
 def _sweep_config(args: argparse.Namespace) -> SweepConfig:
-    return SweepConfig(
-        n=args.n, d=args.d, m=args.m, alpha=args.alpha, sigma=args.sigma,
-        teacher_rank=args.teacher_rank, theta_top=args.theta_top, decay=args.decay,
-        seeds=args.seeds, max_rank=args.max_rank,
-    )
+    """Build a sweep config: dataclass defaults < YAML file < explicit CLI flags."""
+    cfg = SweepConfig()
+    if getattr(args, "config", None):
+        cfg = apply_config(cfg, load_config(args.config))
+    explicit = {
+        name: getattr(args, name)
+        for name in (
+            "n", "d", "m", "alpha", "sigma", "teacher_rank",
+            "theta_top", "decay", "seeds", "max_rank",
+        )
+        if getattr(args, name, None) is not None
+    }
+    return apply_config(cfg, explicit)
 
 
 def _add_common(p: argparse.ArgumentParser) -> None:
-    p.add_argument("--n", type=int, default=400, help="fine-tuning set size")
-    p.add_argument("--d", type=int, default=200, help="input width")
-    p.add_argument("--m", type=int, default=100, help="output width")
-    p.add_argument("--alpha", type=float, default=0.0, help="feature spectrum decay")
-    p.add_argument("--sigma", type=float, default=1.0, help="label-noise scale")
-    p.add_argument("--teacher-rank", type=int, default=5, dest="teacher_rank")
-    p.add_argument("--theta-top", type=float, default=3.0, dest="theta_top")
-    p.add_argument("--decay", type=float, default=0.8, help="spike decay ratio")
-    p.add_argument("--seeds", type=int, default=8)
+    """Flags default to ``None`` so that "unset" is distinguishable from "set to the default".
+
+    Precedence is dataclass defaults < ``--config`` file < explicit flags.
+    """
+    p.add_argument("--config", type=str, default=None, help="YAML config file")
+    p.add_argument("--n", type=int, default=None, help="fine-tuning set size")
+    p.add_argument("--d", type=int, default=None, help="input width")
+    p.add_argument("--m", type=int, default=None, help="output width")
+    p.add_argument("--alpha", type=float, default=None, help="feature spectrum decay")
+    p.add_argument("--sigma", type=float, default=None, help="label-noise scale")
+    p.add_argument("--teacher-rank", type=int, default=None, dest="teacher_rank")
+    p.add_argument("--theta-top", type=float, default=None, dest="theta_top")
+    p.add_argument("--decay", type=float, default=None, help="spike decay ratio")
+    p.add_argument("--seeds", type=int, default=None)
     p.add_argument("--max-rank", type=int, default=None, dest="max_rank")
     p.add_argument("--force", action="store_true", help="ignore cached results")
 
 
 def cmd_theory(args: argparse.Namespace) -> int:
-    cov = CovarianceSpec(d=args.d, alpha=args.alpha)
-    teacher = TeacherSpec(m=args.m, rank=args.teacher_rank,
-                          theta_top=args.theta_top, decay=args.decay)
+    cfg = _sweep_config(args)
+    cov = CovarianceSpec(d=cfg.d, alpha=cfg.alpha)
+    teacher = TeacherSpec(m=cfg.m, rank=cfg.teacher_rank,
+                          theta_top=cfg.theta_top, decay=cfg.decay)
     theta = teacher.spectrum()
-    lam = cov.eigenvalues()
-    d_eff = effective_dimension(lam)
-    s = noise_scale(args.sigma, args.n, args.d)
-    tc = bbp_threshold(args.m, args.d, s)
-    r_int = interpolation_rank(args.n, args.m, d_eff)
+    d_eff = effective_dimension(cov.eigenvalues())
+    s = noise_scale(cfg.sigma, cfg.n, cfg.d)
+    tc = bbp_threshold(cfg.m, cfg.d, s)
+    r_int = interpolation_rank(cfg.n, cfg.m, d_eff)
 
-    print(f"configuration      n={args.n}  d={args.d}  m={args.m}  "
-          f"alpha={args.alpha}  sigma={args.sigma}")
-    print(f"effective dim      d_eff = {d_eff:.1f}  (nominal d = {args.d})")
+    print(f"configuration      n={cfg.n}  d={cfg.d}  m={cfg.m}  "
+          f"alpha={cfg.alpha}  sigma={cfg.sigma}")
+    print(f"effective dim      d_eff = {d_eff:.1f}  (nominal d = {cfg.d})")
     print(f"noise scale        s = {s:.5f}   (naive sigma/sqrt(n) = "
-          f"{args.sigma / np.sqrt(args.n):.5f})")
+          f"{cfg.sigma / np.sqrt(cfg.n):.5f})")
     print(f"BBP threshold      theta_c = {tc:.4f}")
     print(f"spike spectrum     {np.array2string(theta, precision=3)}")
-    print(f"optimal rank       r_opt = {optimal_rank(theta, args.m, args.d, args.sigma, args.n)}")
+    print(f"optimal rank       r_opt = {optimal_rank(theta, cfg.m, cfg.d, cfg.sigma, cfg.n)}")
     print(f"interp. rank       r_interp = {r_int if r_int is not None else 'unreachable'}")
-    print(f"peak reachable     {peak_is_reachable(args.n, args.m, d_eff)}")
+    print(f"peak reachable     {peak_is_reachable(cfg.n, cfg.m, d_eff)}")
     print("\nper-spike detectability (needs n >= n_c):")
     for k, th in enumerate(theta):
-        nc = critical_sample_size(float(th), args.m, args.d, args.sigma)
+        nc = critical_sample_size(float(th), cfg.m, cfg.d, cfg.sigma)
         mark = "detected" if th > tc else "below threshold"
         print(f"  spike {k + 1}: theta={th:.3f}  n_c={nc:8.1f}   {mark}")
     return 0
@@ -144,11 +158,20 @@ def cmd_real(args: argparse.Namespace) -> int:
         print("pytorch is required: pip install -e '.[nn]'", file=sys.stderr)
         return 2
 
-    cfg = RealLoRAConfig(
-        n_finetune=args.n_finetune, label_noise=args.label_noise, seeds=args.seeds,
-        finetune_steps=args.finetune_steps, pretrain_steps=args.pretrain_steps,
-        targets=tuple(args.targets),
-    )
+    cfg = RealLoRAConfig()
+    if args.config:
+        cfg = apply_config(cfg, load_config(args.config))
+    explicit = {
+        k: v
+        for k, v in {
+            "n_finetune": args.n_finetune, "label_noise": args.label_noise,
+            "seeds": args.seeds, "finetune_steps": args.finetune_steps,
+            "pretrain_steps": args.pretrain_steps,
+            "targets": tuple(args.targets) if args.targets else None,
+        }.items()
+        if v is not None
+    }
+    cfg = apply_config(cfg, explicit)
     cache = ResultCache()
     df = cache.load_or_compute({"kind": "real_lora", **cfg.as_dict()},
                                lambda: real_rank_sweep(cfg), force=args.force)
@@ -214,13 +237,13 @@ def build_parser() -> argparse.ArgumentParser:
             sp.add_argument("--alphas", type=float, nargs="+", default=None)
 
     sr = sub.add_parser("real", help="gradient-trained LoRA rank sweep")
-    sr.add_argument("--n-finetune", type=int, default=256, dest="n_finetune")
-    sr.add_argument("--label-noise", type=float, default=0.25, dest="label_noise")
-    sr.add_argument("--seeds", type=int, default=3)
-    sr.add_argument("--finetune-steps", type=int, default=1500, dest="finetune_steps")
-    sr.add_argument("--pretrain-steps", type=int, default=1500, dest="pretrain_steps")
-    sr.add_argument("--targets", nargs="+",
-                    default=["q_proj", "v_proj", "fc_in", "fc_out"])
+    sr.add_argument("--config", type=str, default=None, help="YAML config file")
+    sr.add_argument("--n-finetune", type=int, default=None, dest="n_finetune")
+    sr.add_argument("--label-noise", type=float, default=None, dest="label_noise")
+    sr.add_argument("--seeds", type=int, default=None)
+    sr.add_argument("--finetune-steps", type=int, default=None, dest="finetune_steps")
+    sr.add_argument("--pretrain-steps", type=int, default=None, dest="pretrain_steps")
+    sr.add_argument("--targets", nargs="+", default=None)
     sr.add_argument("--plot", action="store_true")
     sr.add_argument("--force", action="store_true")
     sr.set_defaults(func=cmd_real)

@@ -1,0 +1,10 @@
+# Gradient-trained LoRA on the tiny transformer. Targets include the MLP so
+# that P(r) = C*r can actually cross the token count N; q/v alone never
+# reaches the interpolation threshold at any rank.
+n_finetune: 256
+label_noise: 0.25
+seeds: 3
+pretrain_steps: 1500
+finetune_steps: 1500
+targets: [q_proj, v_proj, fc_in, fc_out]
+ranks: [1, 2, 3, 4, 6, 8, 12, 16, 24, 32, 48, 64]

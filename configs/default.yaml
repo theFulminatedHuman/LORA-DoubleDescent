@@ -1,0 +1,10 @@
+# Baseline synthetic spiked task: isotropic features, well-separated spikes.
+n: 800
+d: 200
+m: 100
+alpha: 0.0
+sigma: 1.0
+teacher_rank: 5
+theta_top: 3.0
+decay: 0.8
+seeds: 6

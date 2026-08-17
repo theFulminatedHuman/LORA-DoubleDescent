@@ -1,0 +1,11 @@
+# Fast-decaying base features: d_eff collapses far below the nominal width,
+# so the base model behaves like a much narrower one.
+n: 800
+d: 400
+m: 100
+alpha: 1.5
+sigma: 1.0
+teacher_rank: 6
+theta_top: 3.0
+decay: 0.75
+seeds: 6
